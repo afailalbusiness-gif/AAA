@@ -978,18 +978,26 @@
             <input id="ghRepoInput" class="input-field" type="text" placeholder="اسم المستودع (Repository)" autocomplete="off" />
           </div>
 
-          <button id="pushGithubBtn" class="btn btn-primary" type="button" style="min-height:44px;">
+          <button id="syncWorkflowBtn" class="btn" type="button" style="width:100%;">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="23 4 23 10 17 10"/>
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+            </svg>
+            <span>تفعيل Workflow البناء (APK)</span>
+          </button>
+
+          <button id="pushGithubBtn" class="btn btn-primary" type="button" style="width:100%; min-height:44px;">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
               <polyline points="17 8 12 3 7 8"/>
               <line x1="12" y1="3" x2="12" y2="15"/>
             </svg>
-            <span>رفع الملف وتتبع البناء</span>
+            <span>رفع وبناء APK</span>
           </button>
         </div>
 
         <div class="card-box">
-          <span class="field-label">ثالثاً: حالة التحميل والبناء ونسخ APK / AAB</span>
+          <span class="field-label">ثالثاً: حالة التحميل والبناء ونسخة APK</span>
           <div class="progress-row">
             <div class="progress-head">
               <span id="uploadStageLabel">شريط التحميل والرفع: في الانتظار</span>
@@ -1014,15 +1022,8 @@
             <div id="apkRow" class="release-row" style="display:none;">
               <span id="apkLabel" class="release-name">نسخة APK جاهزة</span>
               <div class="release-btns">
-                <button id="downloadApkBtn" class="btn btn-primary" type="button" style="min-height:34px; font-size:12px;">تنزيل التطبيق</button>
+                <button id="downloadApkBtn" class="btn btn-primary" type="button" style="min-height:34px; font-size:12px;">تنزيل APK</button>
                 <button id="installApkBtn" class="btn btn-success" type="button" style="min-height:34px; font-size:12px; display:none;">تثبيت APK</button>
-              </div>
-            </div>
-
-            <div id="aabRow" class="release-row" style="display:none;">
-              <span id="aabLabel" class="release-name">نسخة AAB جاهزة</span>
-              <div class="release-btns">
-                <button id="downloadAabBtn" class="btn btn-primary" type="button" style="min-height:34px; font-size:12px;">تنزيل AAB</button>
               </div>
             </div>
           </div>
@@ -1037,23 +1038,112 @@
 
   <script>
     (function () {
-      const STORAGE_PROJECTS_KEY = 'codepocket_projects_v8';
-      const STORAGE_TRASH_KEY = 'codepocket_trash_v8';
-      const STORAGE_GH_KEY = 'codepocket_gh_v8';
-      const STORAGE_REPOS_KEY = 'codepocket_repos_v8';
-      const STORAGE_THEME_KEY = 'codepocket_theme_v8';
+      const STORAGE_PROJECTS_KEY = 'codepocket_projects_v11';
+      const STORAGE_TRASH_KEY = 'codepocket_trash_v11';
+      const STORAGE_GH_KEY = 'codepocket_gh_v11';
+      const STORAGE_REPOS_KEY = 'codepocket_repos_v11';
+      const STORAGE_THEME_KEY = 'codepocket_theme_v11';
 
-      let savedProjects = loadArray(STORAGE_PROJECTS_KEY, []);
-      let trashProjects = loadArray(STORAGE_TRASH_KEY, []);
+      const LEGACY_KEYS = {
+        projects: ['codepocket_projects_v10', 'codepocket_projects_v9', 'codepocket_projects_v8'],
+        trash: ['codepocket_trash_v10', 'codepocket_trash_v9', 'codepocket_trash_v8'],
+        gh: ['codepocket_gh_v10', 'codepocket_gh_v9', 'codepocket_gh_v8'],
+        repos: ['codepocket_repos_v10', 'codepocket_repos_v9', 'codepocket_repos_v8'],
+        theme: ['codepocket_theme_v10', 'codepocket_theme_v9', 'codepocket_theme_v8']
+      };
+
+      const BUILD_WORKFLOW_YML = `name: Build Android APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Accept Android Licenses
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+
+      - name: Prepare web www folder
+        run: |
+          mkdir -p www
+          if [ -f "project.html" ]; then
+            cp project.html www/index.html
+          elif [ -f "index.html" ]; then
+            cp index.html www/index.html
+          else
+            echo "<h1>App Ready</h1>" > www/index.html
+          fi
+
+      - name: Initialize and add Android platform
+        run: |
+          npm init -y
+          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npx cap init "CodePocketApp" "com.codepocket.app" --web-dir=www
+          npx cap add android
+          npx cap sync android
+
+      - name: Build APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: ignore
+`;
+
+      function readWithFallback(primaryKey, legacyList = []) {
+        const keys = [primaryKey, ...legacyList];
+        for (const k of keys) {
+          const val = localStorage.getItem(k);
+          if (val !== null) return val;
+        }
+        return null;
+      }
+
+      function loadArrayWithFallback(primaryKey, legacyList, fallback) {
+        try {
+          const raw = readWithFallback(primaryKey, legacyList);
+          const parsed = JSON.parse(raw || 'null');
+          return Array.isArray(parsed) ? parsed : JSON.parse(JSON.stringify(fallback));
+        } catch (_) {
+          return JSON.parse(JSON.stringify(fallback));
+        }
+      }
+
+      let savedProjects = loadArrayWithFallback(STORAGE_PROJECTS_KEY, LEGACY_KEYS.projects, []);
+      let trashProjects = loadArrayWithFallback(STORAGE_TRASH_KEY, LEGACY_KEYS.trash, []);
       let activeProjectId = null;
       let lastSearchIndex = -1;
       let isBusy = false;
       let newProjectTransferCleared = false;
 
       let latestApkArtifact = null;
-      let latestAabArtifact = null;
       let downloadedApkBlobUrl = null;
-      let downloadedApkFileName = 'app-release.apk';
+      let downloadedApkFileName = 'app-debug.apk';
 
       // DOM
       const rootEl = document.documentElement;
@@ -1119,6 +1209,7 @@
       const verifyAndLoadReposBtn = document.getElementById('verifyAndLoadReposBtn');
       const ghRepoSelect = document.getElementById('ghRepoSelect');
       const ghRepoInput = document.getElementById('ghRepoInput');
+      const syncWorkflowBtn = document.getElementById('syncWorkflowBtn');
       const pushGithubBtn = document.getElementById('pushGithubBtn');
 
       const uploadStageLabel = document.getElementById('uploadStageLabel');
@@ -1133,9 +1224,6 @@
       const apkLabel = document.getElementById('apkLabel');
       const downloadApkBtn = document.getElementById('downloadApkBtn');
       const installApkBtn = document.getElementById('installApkBtn');
-      const aabRow = document.getElementById('aabRow');
-      const aabLabel = document.getElementById('aabLabel');
-      const downloadAabBtn = document.getElementById('downloadAabBtn');
 
       const ghResultBanner = document.getElementById('ghResultBanner');
 
@@ -1196,15 +1284,6 @@
         }
       });
 
-      function loadArray(key, fallback) {
-        try {
-          const parsed = JSON.parse(localStorage.getItem(key) || 'null');
-          return Array.isArray(parsed) ? parsed : JSON.parse(JSON.stringify(fallback));
-        } catch (_) {
-          return JSON.parse(JSON.stringify(fallback));
-        }
-      }
-
       function persistLists() {
         try {
           localStorage.setItem(STORAGE_PROJECTS_KEY, JSON.stringify(savedProjects));
@@ -1233,14 +1312,12 @@
 
       function resetReleaseButtons() {
         latestApkArtifact = null;
-        latestAabArtifact = null;
         if (downloadedApkBlobUrl) {
           URL.revokeObjectURL(downloadedApkBlobUrl);
           downloadedApkBlobUrl = null;
         }
         releaseBox.classList.remove('show');
         apkRow.style.display = 'none';
-        aabRow.style.display = 'none';
         installApkBtn.style.display = 'none';
       }
 
@@ -1799,12 +1876,14 @@
       // GitHub & Build Artifacts
       function loadGhData() {
         try {
-          const cfg = JSON.parse(localStorage.getItem(STORAGE_GH_KEY) || '{}');
+          const rawCfg = readWithFallback(STORAGE_GH_KEY, LEGACY_KEYS.gh);
+          const cfg = JSON.parse(rawCfg || '{}');
           if (cfg.user) ghUserInput.value = cfg.user;
           if (cfg.repo) ghRepoInput.value = cfg.repo;
           if (cfg.token) ghTokenInput.value = cfg.token;
 
-          const repos = JSON.parse(localStorage.getItem(STORAGE_REPOS_KEY) || '[]');
+          const rawRepos = readWithFallback(STORAGE_REPOS_KEY, LEGACY_KEYS.repos);
+          const repos = JSON.parse(rawRepos || '[]');
           if (Array.isArray(repos) && repos.length) {
             populateRepoSelect(repos, cfg.repo || '');
           }
@@ -1889,6 +1968,36 @@
         return btoa(bin);
       }
 
+      async function putFileWithConflictRetry(user, repo, branch, filePath, content, token, commitMessage) {
+        const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          const existing = await ghApi(
+            `https://api.github.com/repos/${encodeURIComponent(user)}/${encodeURIComponent(repo)}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`,
+            token
+          );
+          const body = {
+            message: commitMessage,
+            content: toBase64Utf8(content),
+            branch
+          };
+          if (existing.ok && existing.data && existing.data.sha) {
+            body.sha = existing.data.sha;
+          }
+          const putRes = await ghApi(
+            `https://api.github.com/repos/${encodeURIComponent(user)}/${encodeURIComponent(repo)}/contents/${encodedPath}`,
+            token,
+            'PUT',
+            body
+          );
+          if (putRes.ok) return putRes;
+          if (putRes.status === 409 && attempt === 1) {
+            await new Promise(r => setTimeout(r, 1200));
+            continue;
+          }
+          return putRes;
+        }
+      }
+
       async function fetchRunArtifacts(user, repo, token, runId) {
         if (!runId) return [];
         const res = await ghApi(
@@ -1922,7 +2031,7 @@
             throw new Error(`HTTP ${res.status}`);
           }
           const blob = await res.blob();
-          const cleanBase = (artifact.name || 'app-build').replace(/\.(zip|apk|aab)$/i, '');
+          const cleanBase = (artifact.name || 'app-apk').replace(/\.(zip|apk)$/i, '');
           const fileName = `${cleanBase}${fallbackExt}`;
           const url = URL.createObjectURL(blob);
 
@@ -1972,12 +2081,8 @@
         sendAlert('تثبيت APK', `تم فتح ${downloadedApkFileName} للتثبيت (فعّل "تثبيت التطبيقات غير المعروفة" من إعدادات الهاتف إذا طُلب ذلك).`, 'ok');
       });
 
-      downloadAabBtn.addEventListener('click', async () => {
-        await downloadArtifactFile(latestAabArtifact, '-aab.zip', downloadAabBtn);
-      });
-
       async function pollWorkflowUntilDone(user, repo, token, beforeTimeMs) {
-        const maxAttempts = 45;
+        const maxAttempts = 60;
         let activeRun = null;
         let announcedStart = false;
 
@@ -2006,7 +2111,7 @@
 
             if (!announcedStart && (status === 'queued' || status === 'in_progress')) {
               announcedStart = true;
-              sendAlert('بدأ البناء', 'جاري بناء التطبيق في GitHub Actions...', 'info');
+              sendAlert('بدأ البناء', 'جاري بناء APK في GitHub Actions...', 'info');
             }
 
             if (status === 'completed') {
@@ -2014,8 +2119,8 @@
             }
 
             const progressPct = status === 'in_progress'
-              ? Math.min(88, 35 + attempt * 4)
-              : Math.min(35, 15 + attempt * 3);
+              ? Math.min(90, 30 + attempt * 3)
+              : Math.min(30, 12 + attempt * 2);
             setBuildProgress(progressPct, `البناء قيد التنفيذ (${status})...`, 'build');
           }
 
@@ -2024,6 +2129,74 @@
 
         return { state: 'timeout', run: activeRun };
       }
+
+      syncWorkflowBtn.addEventListener('click', async () => {
+        if (isBusy) return;
+        saveGhConfig();
+        const user = ghUserInput.value.trim();
+        const repo = ghRepoInput.value.trim();
+        const token = ghTokenInput.value.trim();
+
+        if (!user || !repo || !token) {
+          const msg = 'سبب الفشل: أدخل اسم المستخدم والتوكن واسم المستودع أولاً.';
+          showGhResult(msg, false);
+          showToast(msg, 'fail');
+          return;
+        }
+        if (!navigator.onLine) {
+          const msg = 'سبب الفشل: لا يوجد اتصال بالإنترنت.';
+          showGhResult(msg, false);
+          showToast(msg, 'fail');
+          return;
+        }
+
+        isBusy = true;
+        syncWorkflowBtn.disabled = true;
+        try {
+          setUploadProgress(40, 'جاري فحص المستودع...', '');
+          const repoCheck = await ghApi(`https://api.github.com/repos/${encodeURIComponent(user)}/${encodeURIComponent(repo)}`, token);
+          if (!repoCheck.ok) {
+            const reason = explainGithubError(repoCheck.status, repoCheck.data && repoCheck.data.message);
+            setUploadProgress(100, 'فشل الوصول للمستودع', 'fail');
+            showGhResult(reason, false);
+            sendAlert('فشل تفعيل Workflow', reason, 'fail');
+            return;
+          }
+
+          const branch = (repoCheck.data && repoCheck.data.default_branch) || 'main';
+          setUploadProgress(80, 'جاري رفع .github/workflows/build.yml...', '');
+          const wfRes = await putFileWithConflictRetry(
+            user,
+            repo,
+            branch,
+            '.github/workflows/build.yml',
+            BUILD_WORKFLOW_YML,
+            token,
+            'Configure APK build workflow from CodePocket Pro'
+          );
+
+          if (!wfRes.ok) {
+            const reason = explainGithubError(wfRes.status, wfRes.data && wfRes.data.message);
+            setUploadProgress(100, 'فشل رفع Workflow', 'fail');
+            showGhResult(reason, false);
+            sendAlert('فشل تفعيل Workflow', reason, 'fail');
+            return;
+          }
+
+          setUploadProgress(100, 'تم تفعيل Workflow البناء بنجاح', 'ok');
+          const okMsg = `تم رفع ملف البناء (.github/workflows/build.yml) إلى (${user}/${repo}) لإنشاء APK.`;
+          showGhResult(okMsg, true);
+          sendAlert('تم التفعيل', 'أصبح Workflow البناء جاهزاً في المستودع.', 'ok');
+        } catch (err) {
+          const reason = `سبب الفشل: تعذر الاتصال بـ GitHub (${err && err.message ? err.message : 'خطأ شبكة'}).`;
+          setUploadProgress(100, 'فشل الاتصال', 'fail');
+          showGhResult(reason, false);
+          sendAlert('فشل الاتصال', reason, 'fail');
+        } finally {
+          isBusy = false;
+          syncWorkflowBtn.disabled = false;
+        }
+      });
 
       verifyAndLoadReposBtn.addEventListener('click', async () => {
         if (isBusy) return;
@@ -2128,7 +2301,7 @@
         isBusy = true;
         pushGithubBtn.disabled = true;
         try {
-          setUploadProgress(25, 'جاري فحص المستودع...', '');
+          setUploadProgress(20, 'جاري فحص المستودع...', '');
           const repoCheck = await ghApi(`https://api.github.com/repos/${encodeURIComponent(user)}/${encodeURIComponent(repo)}`, token);
           if (!repoCheck.ok) {
             const reason = explainGithubError(repoCheck.status, repoCheck.data && repoCheck.data.message);
@@ -2141,26 +2314,27 @@
 
           const targetBranch = (repoCheck.data && repoCheck.data.default_branch) || 'main';
 
-          setUploadProgress(60, 'جاري تجهيز الملف...', '');
-          const existing = await ghApi(
-            `https://api.github.com/repos/${encodeURIComponent(user)}/${encodeURIComponent(repo)}/contents/${encodeURIComponent(fileName)}?ref=${encodeURIComponent(targetBranch)}`,
-            token
+          setUploadProgress(45, 'جاري تجهيز Workflow بناء APK...', '');
+          await putFileWithConflictRetry(
+            user,
+            repo,
+            targetBranch,
+            '.github/workflows/build.yml',
+            BUILD_WORKFLOW_YML,
+            token,
+            'Ensure APK build workflow is present'
           );
 
-          const body = {
-            message: `Update ${fileName} from CodePocket`,
-            content: toBase64Utf8(fileContent),
-            branch: targetBranch
-          };
-          if (existing.ok && existing.data && existing.data.sha) body.sha = existing.data.sha;
-
           const pushStartedAt = Date.now();
-          setUploadProgress(88, 'جاري رفع الملف إلى المستودع...', '');
-          const putRes = await ghApi(
-            `https://api.github.com/repos/${encodeURIComponent(user)}/${encodeURIComponent(repo)}/contents/${encodeURIComponent(fileName)}`,
+          setUploadProgress(82, 'جاري رفع ملف المشروع إلى المستودع...', '');
+          const putRes = await putFileWithConflictRetry(
+            user,
+            repo,
+            targetBranch,
+            fileName,
+            fileContent,
             token,
-            'PUT',
-            body
+            `Update ${fileName} from CodePocket Pro`
           );
 
           if (!putRes.ok) {
@@ -2173,17 +2347,10 @@
           }
 
           setUploadProgress(100, 'تم الرفع إلى GitHub بنجاح', 'ok');
-          setBuildProgress(15, 'جاري تتبع البناء حتى الانتهاء...', 'build');
-          sendAlert('تم الرفع', `تم رفع ${fileName} وجاري تتبع البناء...`, 'ok');
+          setBuildProgress(15, 'جاري تتبع بناء APK حتى الانتهاء...', 'build');
+          sendAlert('تم الرفع', `تم رفع ${fileName} وجاري إنشاء APK...`, 'ok');
 
           const poll = await pollWorkflowUntilDone(user, repo, token, pushStartedAt);
-
-          if (poll.state === 'none') {
-            setBuildProgress(100, 'تم الرفع (لا يوجد Workflow للبناء)', 'ok');
-            showGhResult(`تم رفع (${fileName}) بنجاح إلى (${user}/${repo}).`, true);
-            sendAlert('اكتمل الرفع', `تم رفع (${fileName}) إلى (${user}/${repo}).`, 'ok');
-            return;
-          }
 
           if (poll.state === 'completed') {
             const runUrl = poll.run && poll.run.html_url ? poll.run.html_url : '';
@@ -2192,28 +2359,18 @@
 
               const artifacts = await fetchRunArtifacts(user, repo, token, poll.run && poll.run.id);
               latestApkArtifact = artifacts.find(a => /apk/i.test(a.name)) || artifacts[0] || null;
-              latestAabArtifact = artifacts.find(a => /aab/i.test(a.name)) || null;
 
-              let hasAnyArtifact = false;
               if (latestApkArtifact) {
                 apkLabel.textContent = `نسخة APK (${latestApkArtifact.name})`;
                 apkRow.style.display = 'flex';
-                hasAnyArtifact = true;
-              }
-              if (latestAabArtifact) {
-                aabLabel.textContent = `نسخة AAB (${latestAabArtifact.name})`;
-                aabRow.style.display = 'flex';
-                hasAnyArtifact = true;
-              }
-              if (hasAnyArtifact) {
                 releaseBox.classList.add('show');
               }
 
               showGhResult(
-                `المشروع جاهز! تم البناء بنجاح.${hasAnyArtifact ? ' يمكنك تنزيل APK و AAB بالأسفل.' : ''} ${runUrl ? 'الرابط: ' + runUrl : ''}`,
+                `المشروع جاهز! تم بناء APK بنجاح.${latestApkArtifact ? ' زر تنزيل APK ظاهر بالأسفل.' : ''} ${runUrl ? 'الرابط: ' + runUrl : ''}`,
                 true
               );
-              sendAlert('المشروع جاهز!', 'اكتمل البناء بنجاح، أزرار التنزيل جاهزة الآن.', 'ok');
+              sendAlert('المشروع جاهز!', 'اكتمل بناء APK بنجاح، زر التنزيل جاهز الآن.', 'ok');
             } else {
               setBuildProgress(100, `فشل البناء (${poll.conclusion})`, 'fail');
               showGhResult(
@@ -2241,8 +2398,7 @@
         }
       });
 
-      let savedTheme = 'dark';
-      try { savedTheme = localStorage.getItem(STORAGE_THEME_KEY) || 'dark'; } catch (_) {}
+      let savedTheme = readWithFallback(STORAGE_THEME_KEY, LEGACY_KEYS.theme) || 'dark';
       applyTheme(savedTheme);
       loadGhData();
       refreshNotifUi();
